@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! `ctng`: drive crosstool-NG from Rust.
+//! SmechToolchain (`smechtoolchain`, formerly `ctng`): drive crosstool-NG from Rust.
 //!
 //! - [`Release::latest`] finds the newest crosstool-NG release on
 //!   crosstool-ng.org; [`Release::fetch`] downloads it and checks its GPG
