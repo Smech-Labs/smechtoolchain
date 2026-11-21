@@ -223,25 +223,60 @@ grep -E '^CT_(GCC|GLIBC|BINUTILS|LINUX|GMP|MPFR|MPC|ISL|ZLIB|ZSTD)_VERSION=' .co
     }
 
     /// Network off: build the toolchain into `prefix` from local tarballs.
+    ///
+    /// Resumable: after a successful build, `/build/.ctng-done` holds the
+    /// sha256 of the generated `.config`. If the same config was already
+    /// built in this work directory (and the compiler is there), the
+    /// expensive `ct-ng build` is skipped, so a failure in a later step
+    /// doesn't cost another toolchain build.
     pub fn build_script(&self, release: &Release) -> String {
-        format!("{}\"$CTNG_SRC/ct-ng\" build\n", self.prelude(release, true))
+        format!(
+            r#"{prelude}cfg_sum=$(sha256sum .config | cut -d' ' -f1)
+if [ -f /build/.ctng-done ] && [ "$(cat /build/.ctng-done)" = "$cfg_sum" ] && [ -x "{prefix}/bin/{triple}-gcc" ]; then
+  echo "ct-ng: this exact config is already built here; skipping ct-ng build"
+else
+  rm -f /build/.ctng-done
+  "$CTNG_SRC/ct-ng" build
+  echo "$cfg_sum" > /build/.ctng-done
+fi
+"#,
+            prelude = self.prelude(release, true),
+            prefix = self.prefix,
+            triple = self.triple()
+        )
     }
 
     /// Move `<prefix>/<triple>/sysroot` into a usr-merged root at `dest`
     /// (lib, lib64, bin, sbin -> usr/...; etc -> usr/share/defaults/etc),
     /// drop ct-ng's logs, and leave the cross tools in `prefix`.
+    ///
+    /// The sysroot's own `usr/lib`/`usr/lib64` may be symlinks to the
+    /// top-level dirs being merged; those links are dropped, not copied over
+    /// the merged directories. Safe to re-run: earlier output is cleared, and
+    /// the original sysroot is parked in /build/sysroot.orig.
     pub fn split_script(&self, dest: &str) -> String {
         format!(
             r#"P="{prefix}"; S="$P/{triple}/sysroot"; D="{dest}"
+[ -d "$S" ] || S=/build/sysroot.orig
+[ -d "$S" ] || {{ echo "no sysroot to split" >&2; exit 1; }}
 chmod -R u+w "$P"
 rm -f "$P"/build.log*
+rm -rf "$D/usr"
 mkdir -p "$D/usr/bin" "$D/usr/lib" "$D/usr/lib64"
-for d in lib lib64; do [ -d "$S/$d" ] && cp -a "$S/$d/." "$D/usr/$d/"; done
-for d in bin sbin; do [ -d "$S/$d" ] && cp -a "$S/$d/." "$D/usr/bin/"; done
-[ -d "$S/usr" ] && cp -a "$S/usr/." "$D/usr/"
-if [ -d "$D/usr/sbin" ]; then cp -a "$D/usr/sbin/." "$D/usr/bin/"; rm -rf "$D/usr/sbin"; fi
+for d in lib lib64; do [ -d "$S/$d" ] && [ ! -L "$S/$d" ] && cp -a "$S/$d/." "$D/usr/$d/"; done
+for d in bin sbin; do [ -d "$S/$d" ] && [ ! -L "$S/$d" ] && cp -a "$S/$d/." "$D/usr/bin/"; done
+if [ -d "$S/usr" ]; then
+  for e in "$S/usr"/* "$S/usr"/.[!.]*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    n=$(basename "$e")
+    if [ -L "$e" ] && [ -d "$D/usr/$n" ]; then continue; fi
+    if [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$D/usr/$n" ]; then cp -a "$e/." "$D/usr/$n/"; else cp -a "$e" "$D/usr/"; fi
+  done
+fi
+if [ -d "$D/usr/sbin" ] && [ ! -L "$D/usr/sbin" ]; then cp -a "$D/usr/sbin/." "$D/usr/bin/"; rm -rf "$D/usr/sbin"; fi
 if [ -d "$S/etc" ]; then mkdir -p "$D/usr/share/defaults/etc"; cp -a "$S/etc/." "$D/usr/share/defaults/etc/"; fi
-rm -rf "$S" "$D/var"
+rm -rf "$D/var"
+if [ "$S" != /build/sysroot.orig ]; then rm -rf /build/sysroot.orig; mv "$S" /build/sysroot.orig; fi
 find "$D" -type d -empty -delete
 "#,
             prefix = self.prefix,
