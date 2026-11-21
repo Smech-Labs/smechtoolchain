@@ -7,3 +7,10 @@ defconfig from Rust types, and returns the source (network) / build
 runs in its sandbox. crosstool-NG (GPL-2.0) is run as a separate program.
 
 License: MIT. Registry: `stage0/TOOLS.md`.
+
+## Credits
+
+SmechToolchain only drives **crosstool-NG**, created by Yann E. MORIN and
+maintained by the crosstool-NG project (releases currently signed by Chris
+Packham) and its contributors, GPL-2.0. crosstool-NG is downloaded and run
+as a separate program; none of its code is in this crate.
