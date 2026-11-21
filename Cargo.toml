@@ -1,0 +1,9 @@
+[package]
+name = "ctng"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Drive crosstool-NG from Rust: newest release, defconfig from Rust types, offline sandboxed builds"
+
+[dependencies]
+thiserror = "2.0.21"
