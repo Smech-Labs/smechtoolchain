@@ -250,10 +250,15 @@ fi
     /// (lib, lib64, bin, sbin -> usr/...; etc -> usr/share/defaults/etc),
     /// drop ct-ng's logs, and leave the cross tools in `prefix`.
     ///
-    /// The sysroot's own `usr/lib`/`usr/lib64` may be symlinks to the
-    /// top-level dirs being merged; those links are dropped, not copied over
-    /// the merged directories. Safe to re-run: earlier output is cleared, and
-    /// the original sysroot is parked in /build/sysroot.orig.
+    /// Libraries follow the Clear Linux layout: `usr/lib64` is the only
+    /// library directory. ct-ng keeps glibc and the GCC runtimes in `lib`
+    /// with `lib64 -> lib`, and glibc's `libc.so` script names `/lib64/...`
+    /// and `/usr/lib64/...`, so `lib`, `lib64`, `usr/lib` and `usr/lib64`
+    /// all merge into `usr/lib64` (symlinked dirs are skipped). Symlinks that
+    /// crossed the old directories (`usr/lib/libfoo.so -> ../../lib/...`)
+    /// are rewritten to stay inside `usr/lib64`. The split fails on a
+    /// dangling link or a missing `libc.so.6`. Safe to re-run: earlier output
+    /// is cleared, and the original sysroot is parked in /build/sysroot.orig.
     pub fn split_script(&self, dest: &str) -> String {
         format!(
             r#"P="{prefix}"; S="$P/{triple}/sysroot"; D="{dest}"
@@ -262,18 +267,27 @@ fi
 chmod -R u+w "$P"
 rm -f "$P"/build.log*
 rm -rf "$D/usr"
-mkdir -p "$D/usr/bin" "$D/usr/lib" "$D/usr/lib64"
-for d in lib lib64; do [ -d "$S/$d" ] && [ ! -L "$S/$d" ] && cp -a "$S/$d/." "$D/usr/$d/"; done
-for d in bin sbin; do [ -d "$S/$d" ] && [ ! -L "$S/$d" ] && cp -a "$S/$d/." "$D/usr/bin/"; done
+mkdir -p "$D/usr/bin" "$D/usr/lib64"
+for d in lib lib64 usr/lib usr/lib64; do [ -d "$S/$d" ] && [ ! -L "$S/$d" ] && cp -a "$S/$d/." "$D/usr/lib64/"; done
+for d in bin sbin usr/bin usr/sbin; do [ -d "$S/$d" ] && [ ! -L "$S/$d" ] && cp -a "$S/$d/." "$D/usr/bin/"; done
 if [ -d "$S/usr" ]; then
   for e in "$S/usr"/* "$S/usr"/.[!.]*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
-    n=$(basename "$e")
-    if [ -L "$e" ] && [ -d "$D/usr/$n" ]; then continue; fi
-    if [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$D/usr/$n" ]; then cp -a "$e/." "$D/usr/$n/"; else cp -a "$e" "$D/usr/"; fi
+    case "$(basename "$e")" in lib|lib64|bin|sbin) continue ;; esac
+    cp -a "$e" "$D/usr/"
   done
 fi
-if [ -d "$D/usr/sbin" ] && [ ! -L "$D/usr/sbin" ]; then cp -a "$D/usr/sbin/." "$D/usr/bin/"; rm -rf "$D/usr/sbin"; fi
+for dir in lib64 bin; do
+  find "$D/usr/$dir" -maxdepth 1 -type l | while read -r l; do
+    t=$(readlink "$l")
+    r=$(printf '%s' "$t" | sed -E 's#^(\.\./)+(usr/)?lib(64)?/##; s#^/(usr/)?lib(64)?/##')
+    [ "$r" = "$t" ] && continue
+    if [ "$dir" = bin ]; then ln -sfn "../lib64/$r" "$l"; else ln -sfn "$r" "$l"; fi
+  done
+done
+bad=$(find "$D/usr/lib64" "$D/usr/bin" -xtype l)
+[ -z "$bad" ] || {{ echo "dangling links after the split:" >&2; echo "$bad" >&2; exit 1; }}
+[ -e "$D/usr/lib64/libc.so.6" ] || {{ echo "split: no usr/lib64/libc.so.6" >&2; exit 1; }}
 if [ -d "$S/etc" ]; then mkdir -p "$D/usr/share/defaults/etc"; cp -a "$S/etc/." "$D/usr/share/defaults/etc/"; fi
 rm -rf "$D/var"
 if [ "$S" != /build/sysroot.orig ]; then rm -rf /build/sysroot.orig; mv "$S" /build/sysroot.orig; fi
