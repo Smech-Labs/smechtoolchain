@@ -188,6 +188,16 @@ impl Config {
             l("STATIC_TOOLCHAIN", "y");
         }
         l("TOOLCHAIN_PKGVERSION", &format!("\"{}\"", self.pkgversion));
+        // Target runtimes (glibc, libgcc, libstdc++, ...) must not record the
+        // build tree or the cross sysroot in their debug info.
+        l(
+            "TARGET_CFLAGS",
+            &format!(
+                "\"-ffile-prefix-map=/build=/usr/src/debug -ffile-prefix-map={}/{}/sysroot=/\"",
+                self.prefix,
+                self.triple()
+            ),
+        );
         for e in &self.extra {
             s.push_str(e);
             s.push('\n');
@@ -257,7 +267,9 @@ fi
     /// all merge into `usr/lib64` (symlinked dirs are skipped). Symlinks that
     /// crossed the old directories (`usr/lib/libfoo.so -> ../../lib/...`)
     /// are rewritten to stay inside `usr/lib64`. The split fails on a
-    /// dangling link or a missing `libc.so.6`. Safe to re-run: earlier output
+    /// dangling link or a missing `libc.so.6`. Debug sections are stripped
+    /// from every shipped ELF object and archive (`--strip-debug`), so no
+    /// build or sysroot path reaches the packages. Safe to re-run: earlier output
     /// is cleared, and the original sysroot is parked in /build/sysroot.orig.
     pub fn split_script(&self, dest: &str) -> String {
         format!(
@@ -288,6 +300,10 @@ done
 bad=$(find "$D/usr/lib64" "$D/usr/bin" -xtype l)
 [ -z "$bad" ] || {{ echo "dangling links after the split:" >&2; echo "$bad" >&2; exit 1; }}
 [ -e "$D/usr/lib64/libc.so.6" ] || {{ echo "split: no usr/lib64/libc.so.6" >&2; exit 1; }}
+ST="$P/bin/{triple}-strip"
+[ -x "$ST" ] || {{ echo "split: no $ST" >&2; exit 1; }}
+fails=$(find "$D/usr/lib64" "$D/usr/bin" -type f -exec sh -c 'for f; do m=$(head -c 4 "$f" | od -An -tx1 | tr -d " \n"); case "$m" in 7f454c46|213c6172) "$0" --strip-debug "$f" || echo "$f" ;; esac; done' "$ST" {{}} +)
+[ -z "$fails" ] || {{ echo "split: strip --strip-debug failed for:" >&2; echo "$fails" >&2; exit 1; }}
 if [ -d "$S/etc" ]; then mkdir -p "$D/usr/share/defaults/etc"; cp -a "$S/etc/." "$D/usr/share/defaults/etc/"; fi
 rm -rf "$D/var"
 if [ "$S" != /build/sysroot.orig ]; then rm -rf /build/sysroot.orig; mv "$S" /build/sysroot.orig; fi
@@ -329,5 +345,9 @@ mod tests {
         assert!(c.defconfig(true).contains("CT_FORBID_DOWNLOAD=y"));
         assert!(!c.defconfig(false).contains("FORBID_DOWNLOAD"));
         assert!(c.defconfig(true).contains("CT_TARGET_VENDOR=\"ssincl\""));
+        assert!(c
+            .defconfig(true)
+            .contains("-ffile-prefix-map=/opt/ssincl-cross/x86_64-ssincl-linux-gnu/sysroot=/"));
+        assert!(c.split_script("/out").contains("--strip-debug"));
     }
 }
