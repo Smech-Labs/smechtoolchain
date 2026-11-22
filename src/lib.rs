@@ -268,7 +268,7 @@ fi
     /// crossed the old directories (`usr/lib/libfoo.so -> ../../lib/...`)
     /// are rewritten to stay inside `usr/lib64`. The split fails on a
     /// dangling link or a missing `libc.so.6`. Debug sections are stripped
-    /// from every shipped ELF object and archive (`--strip-debug`), so no
+    /// from every shipped ELF object and archive anywhere under `usr/` (`--strip-debug`), so no
     /// build or sysroot path reaches the packages. Safe to re-run: earlier output
     /// is cleared, and the original sysroot is parked in /build/sysroot.orig.
     pub fn split_script(&self, dest: &str) -> String {
@@ -302,7 +302,7 @@ bad=$(find "$D/usr/lib64" "$D/usr/bin" -xtype l)
 [ -e "$D/usr/lib64/libc.so.6" ] || {{ echo "split: no usr/lib64/libc.so.6" >&2; exit 1; }}
 ST="$P/bin/{triple}-strip"
 [ -x "$ST" ] || {{ echo "split: no $ST" >&2; exit 1; }}
-fails=$(find "$D/usr/lib64" "$D/usr/bin" -type f -exec sh -c 'for f; do m=$(head -c 4 "$f" | od -An -tx1 | tr -d " \n"); case "$m" in 7f454c46|213c6172) "$0" --strip-debug "$f" || echo "$f" ;; esac; done' "$ST" {{}} +)
+fails=$(find "$D/usr" -type f -exec sh -c 'for f; do m=$(head -c 4 "$f" | od -An -tx1 | tr -d " \n"); case "$m" in 7f454c46|213c6172) "$0" --strip-debug "$f" || echo "$f" ;; esac; done' "$ST" {{}} +)
 [ -z "$fails" ] || {{ echo "split: strip --strip-debug failed for:" >&2; echo "$fails" >&2; exit 1; }}
 if [ -d "$S/etc" ]; then mkdir -p "$D/usr/share/defaults/etc"; cp -a "$S/etc/." "$D/usr/share/defaults/etc/"; fi
 rm -rf "$D/var"
